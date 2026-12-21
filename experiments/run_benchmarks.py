@@ -1,0 +1,406 @@
+"""Automated benchmark suite for CSE472s Quoridor Term Project.
+
+Generates every experiment required by Sections 3.4 and 3.5 of the project PDF:
+  1. Win-rate matchups (default 50 games each, alternating P0/P1):
+       - Easy (Random) vs Medium
+       - Easy (Random) vs Hard  (target: Hard >= 90%)
+       - Easy (Greedy) vs Medium
+       - Easy (Greedy) vs Hard  (target: Hard >= 70%)
+       - Medium vs Hard
+  2. Pruning comparison: plain Minimax vs Alpha-Beta at identical depth on >= 20 positions.
+  3. Iterative deepening: average depth reached by Hard AI inside the time limit.
+  4. Weight-flip example: same board position where changing `walls` weight flips the move.
+
+Outputs CSV files, a Markdown/text summary, and matplotlib PNG charts inside
+`experiments/results/`.
+
+Usage:
+  python experiments/run_benchmarks.py --quick        # Fast smoke test (6 games, 0.25s Hard)
+  python experiments/run_benchmarks.py                # Full report run (50 games, 1.90s Hard)
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import random
+import sys
+import time
+from typing import Dict, List, Optional, Tuple
+
+# Ensure project root is importable when running as `python experiments/run_benchmarks.py`
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+import matplotlib
+
+matplotlib.use("Agg")  # Headless backend so PNG export works everywhere
+import matplotlib.pyplot as plt
+
+from ai import (
+    AlphaBetaIDAgent,
+    DEFAULT_WEIGHTS,
+    GreedyAgent,
+    MinimaxAgent,
+    RandomAgent,
+    evaluate,
+)
+from core import GameState, get_legal_moves, get_winner, is_game_over
+
+RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+
+
+def play_game(agent0, agent1, max_plies: int = 160) -> Tuple[Optional[int], int, List[int]]:
+    """Play one headless game between agent0 (P0) and agent1 (P1).
+
+    Returns (winner_index_or_None_draw, plies_played, hard_ai_depths).
+    """
+    state = GameState()
+    agents = (agent0, agent1)
+    hard_depths: List[int] = []
+
+    while not is_game_over(state) and state.move_count() < max_plies:
+        active = agents[state.current_player]
+        move, stats = active.choose_move(state)
+        if isinstance(active, AlphaBetaIDAgent):
+            hard_depths.append(int(stats.get("depth", 0)))
+        state.make_move(move)
+
+    return get_winner(state), state.move_count(), hard_depths
+
+
+def run_matchup(
+    label: str,
+    make_a,
+    make_b,
+    num_games: int,
+    max_plies: int = 160,
+) -> Tuple[Dict[str, object], List[int]]:
+    """Run `num_games` alternating sides (half A=P0, half B=P0)."""
+    a_wins = 0
+    b_wins = 0
+    draws = 0
+    total_plies = 0
+    hard_depths: List[int] = []
+    t0 = time.perf_counter()
+
+    for i in range(num_games):
+        a_is_p0 = (i % 2 == 0)
+        ag_a = make_a(i)
+        ag_b = make_b(i)
+
+        if a_is_p0:
+            winner, plies, depths = play_game(ag_a, ag_b, max_plies=max_plies)
+            if winner == 0:
+                a_wins += 1
+            elif winner == 1:
+                b_wins += 1
+            else:
+                draws += 1
+        else:
+            winner, plies, depths = play_game(ag_b, ag_a, max_plies=max_plies)
+            if winner == 1:
+                a_wins += 1
+            elif winner == 0:
+                b_wins += 1
+            else:
+                draws += 1
+
+        total_plies += plies
+        hard_depths.extend(depths)
+
+        if (i + 1) % max(1, num_games // 5) == 0 or (i + 1) == num_games:
+            print(
+                f"  [{label}] {i + 1}/{num_games} done | "
+                f"A={a_wins}, B={b_wins}, D={draws}",
+                flush=True,
+            )
+
+    elapsed_s = time.perf_counter() - t0
+    row = {
+        "matchup": label,
+        "games": num_games,
+        "a_wins": a_wins,
+        "b_wins": b_wins,
+        "draws": draws,
+        "a_win_rate_pct": round(100.0 * a_wins / num_games, 1),
+        "b_win_rate_pct": round(100.0 * b_wins / num_games, 1),
+        "avg_plies": round(total_plies / num_games, 1),
+        "elapsed_s": round(elapsed_s, 1),
+    }
+    return row, hard_depths
+
+
+def sample_positions(count: int = 20, seed: int = 123) -> List[GameState]:
+    """Generate `count` diverse, valid Quoridor positions across game phases."""
+    rng = random.Random(seed)
+    positions: List[GameState] = []
+    attempts = 0
+
+    while len(positions) < count and attempts < count * 10:
+        attempts += 1
+        s = GameState()
+        # Mix early, mid, and late positions (2 to 14 random plies)
+        target_plies = rng.randint(2, 14)
+        for _ in range(target_plies):
+            if is_game_over(s):
+                break
+            moves = get_legal_moves(s)
+            if not moves:
+                break
+            s.make_move(rng.choice(moves))
+        if not is_game_over(s):
+            positions.append(s)
+
+    return positions
+
+
+def run_pruning_experiment(
+    num_positions: int = 20, depth: int = 2
+) -> Tuple[List[Dict[str, object]], Dict[str, float]]:
+    """Compare exact node counts of plain Minimax vs Alpha-Beta at identical depth."""
+    positions = sample_positions(num_positions)
+    plain = MinimaxAgent(depth=depth, use_alpha_beta=False)
+    ab = MinimaxAgent(depth=depth, use_alpha_beta=True)
+
+    rows: List[Dict[str, object]] = []
+    print(f"\nRunning pruning comparison on {len(positions)} positions (depth={depth})...")
+
+    for idx, state in enumerate(positions, start=1):
+        _, s_plain = plain.choose_move(state.clone())
+        _, s_ab = ab.choose_move(state.clone())
+        assert s_plain["score"] == s_ab["score"], (
+            f"Score mismatch on position {idx}: {s_plain['score']} vs {s_ab['score']}"
+        )
+        n_plain = int(s_plain["nodes"])
+        n_ab = int(s_ab["nodes"])
+        saved_pct = 100.0 * (1.0 - n_ab / n_plain) if n_plain > 0 else 0.0
+        rows.append(
+            {
+                "position": idx,
+                "plies": state.move_count(),
+                "depth": depth,
+                "plain_nodes": n_plain,
+                "ab_nodes": n_ab,
+                "saved_pct": round(saved_pct, 1),
+                "plain_ms": round(float(s_plain["elapsed_ms"]), 1),
+                "ab_ms": round(float(s_ab["elapsed_ms"]), 1),
+            }
+        )
+
+    avg_plain = sum(r["plain_nodes"] for r in rows) / len(rows)
+    avg_ab = sum(r["ab_nodes"] for r in rows) / len(rows)
+    avg_saved = 100.0 * (1.0 - avg_ab / avg_plain) if avg_plain > 0 else 0.0
+    summary = {
+        "avg_plain_nodes": round(avg_plain, 1),
+        "avg_ab_nodes": round(avg_ab, 1),
+        "avg_saved_pct": round(avg_saved, 1),
+    }
+    print(
+        f"  Avg plain={summary['avg_plain_nodes']:.1f} nodes | "
+        f"Avg alpha-beta={summary['avg_ab_nodes']:.1f} nodes | "
+        f"Avg savings={summary['avg_saved_pct']:.1f}%"
+    )
+    return rows, summary
+
+
+def run_weight_flip_example() -> Dict[str, object]:
+    """Demonstrate how changing the `walls` weight flips the AI's chosen move."""
+    s = GameState()
+    s.pawns = [(4, 0), (5, 4)]
+    s.place_wall_raw("H", 4, 2)
+    s.current_player = 0
+
+    w_normal = dict(DEFAULT_WEIGHTS)
+    w_normal["walls"] = 2.0
+
+    w_hoard = dict(DEFAULT_WEIGHTS)
+    w_hoard["walls"] = 15.0
+
+    pawn_move = ("M", 5, 0)       # Advance down column 0 (d0: 4->3, d1: 5)
+    wall_move = ("W", "H", 4, 4)  # Force P1 onto a +2 detour (d0: 4, d1: 5->7)
+
+    s.make_move(pawn_move)
+    p_norm = evaluate(s, 0, w_normal)
+    p_hoard = evaluate(s, 0, w_hoard)
+    s.unmake_move()
+
+    s.make_move(wall_move)
+    w_norm_score = evaluate(s, 0, w_normal)
+    w_hoard_score = evaluate(s, 0, w_hoard)
+    s.unmake_move()
+
+    m_norm, _ = MinimaxAgent(depth=1, use_alpha_beta=True, weights=w_normal).choose_move(s.clone())
+    m_hoard, _ = MinimaxAgent(depth=1, use_alpha_beta=True, weights=w_hoard).choose_move(s.clone())
+
+    return {
+        "state": "P0=(4,0), P1=(5,4), wall H@(4,2), Turn=P0, Walls=[10,10]",
+        "pawn_move": str(pawn_move),
+        "wall_move": str(wall_move),
+        "normal_walls_w": w_normal["walls"],
+        "normal_pawn_score": p_norm,
+        "normal_wall_score": w_norm_score,
+        "normal_choice": str(m_norm),
+        "hoard_walls_w": w_hoard["walls"],
+        "hoard_pawn_score": p_hoard,
+        "hoard_wall_score": w_hoard_score,
+        "hoard_choice": str(m_hoard),
+    }
+
+
+def save_csv(path: str, rows: List[Dict[str, object]]) -> None:
+    if not rows:
+        return
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def plot_win_rates(rows: List[Dict[str, object]], out_path: str) -> None:
+    labels = [r["matchup"] for r in rows]
+    a_rates = [r["a_win_rate_pct"] for r in rows]
+    b_rates = [r["b_win_rate_pct"] for r in rows]
+    draws = [100.0 * r["draws"] / r["games"] for r in rows]
+
+    x = range(len(labels))
+    fig, ax = plt.subplots(figsize=(9, 4.8))
+    ax.bar(x, a_rates, label="Player A win %", color="#2563EB")
+    ax.bar(x, b_rates, bottom=a_rates, label="Player B win %", color="#DC2626")
+    bottoms = [a + b for a, b in zip(a_rates, b_rates)]
+    ax.bar(x, draws, bottom=bottoms, label="Draw %", color="#94A3B8")
+
+    ax.set_ylabel("Percentage of Games (%)")
+    ax.set_title("Quoridor AI Matchup Win Rates (Alternating Sides)")
+    ax.set_xticks(list(x))
+    ax.set_xticklabels(labels, rotation=15, ha="right")
+    ax.set_ylim(0, 105)
+    ax.legend(loc="upper right")
+
+    for i, (a, b) in enumerate(zip(a_rates, b_rates)):
+        if a >= 8:
+            ax.text(i, a / 2, f"{a:.0f}%", ha="center", va="center", color="white", fontsize=9, fontweight="bold")
+        if b >= 8:
+            ax.text(i, a + b / 2, f"{b:.0f}%", ha="center", va="center", color="white", fontsize=9, fontweight="bold")
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_pruning(rows: List[Dict[str, object]], summary: Dict[str, float], depth: int, out_path: str) -> None:
+    pos = [r["position"] for r in rows]
+    plain = [r["plain_nodes"] for r in rows]
+    ab = [r["ab_nodes"] for r in rows]
+
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    width = 0.4
+    ax.bar([p - width / 2 for p in pos], plain, width=width, label="Plain Minimax", color="#64748B")
+    ax.bar([p + width / 2 for p in pos], ab, width=width, label="Alpha-Beta Pruning", color="#16A34A")
+
+    ax.set_xlabel("Test Position Index")
+    ax.set_ylabel("Nodes Searched per Move")
+    ax.set_title(
+        f"Nodes Searched at Depth {depth}: Plain Minimax vs Alpha-Beta "
+        f"(Avg Savings: {summary['avg_saved_pct']:.1f}%)"
+    )
+    ax.set_xticks(pos)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run CSE472s Quoridor AI experiments.")
+    parser.add_argument("--games", type=int, default=50, help="Games per matchup (default: 50)")
+    parser.add_argument("--positions", type=int, default=20, help="Positions for pruning test (default: 20)")
+    parser.add_argument("--prune-depth", type=int, default=2, help="Search depth for pruning test (default: 2)")
+    parser.add_argument("--medium-depth", type=int, default=3, help="Fixed depth for Medium AI (default: 3)")
+    parser.add_argument("--hard-time", type=float, default=1.90, help="Time limit (s) for Hard AI (default: 1.90)")
+    parser.add_argument("--quick", action="store_true", help="Fast smoke test (4 games/matchup, 6 positions, 0.25s Hard)")
+    args = parser.parse_args()
+
+    if args.quick:
+        args.games = 4
+        args.positions = 6
+        args.medium_depth = 2
+        args.hard_time = 0.25
+
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    print(f"=== Quoridor Benchmark Suite (games={args.games}, medium_d={args.medium_depth}, hard_t={args.hard_time}s) ===")
+
+    # 1. Matchups (A vs B)
+    matchups = [
+        ("Random vs Medium", lambda i: RandomAgent(seed=100 + i), lambda i: MinimaxAgent(depth=args.medium_depth, use_alpha_beta=True)),
+        ("Random vs Hard", lambda i: RandomAgent(seed=200 + i), lambda i: AlphaBetaIDAgent(time_limit=args.hard_time)),
+        ("Greedy vs Medium", lambda i: GreedyAgent(seed=300 + i), lambda i: MinimaxAgent(depth=args.medium_depth, use_alpha_beta=True)),
+        ("Greedy vs Hard", lambda i: GreedyAgent(seed=400 + i), lambda i: AlphaBetaIDAgent(time_limit=args.hard_time)),
+        ("Medium vs Hard", lambda i: MinimaxAgent(depth=args.medium_depth, use_alpha_beta=True), lambda i: AlphaBetaIDAgent(time_limit=args.hard_time)),
+    ]
+
+    matchup_rows: List[Dict[str, object]] = []
+    all_hard_depths: List[int] = []
+    for label, make_a, make_b in matchups:
+        print(f"\nMatchup: {label} ({args.games} games, alternating sides)")
+        row, depths = run_matchup(label, make_a, make_b, num_games=args.games)
+        matchup_rows.append(row)
+        all_hard_depths.extend(depths)
+
+    avg_id_depth = round(sum(all_hard_depths) / len(all_hard_depths), 2) if all_hard_depths else 0.0
+
+    # 2. Pruning experiment
+    pruning_rows, pruning_summary = run_pruning_experiment(
+        num_positions=args.positions, depth=args.prune_depth
+    )
+
+    # 3. Weight-flip example
+    flip = run_weight_flip_example()
+
+    # Save CSVs & charts
+    save_csv(os.path.join(RESULTS_DIR, "win_rates.csv"), matchup_rows)
+    save_csv(os.path.join(RESULTS_DIR, "pruning.csv"), pruning_rows)
+    plot_win_rates(matchup_rows, os.path.join(RESULTS_DIR, "win_rates.png"))
+    plot_pruning(pruning_rows, pruning_summary, args.prune_depth, os.path.join(RESULTS_DIR, "pruning.png"))
+
+    # Write concise text summary for the report
+    summary_path = os.path.join(RESULTS_DIR, "summary.txt")
+    lines = [
+        "=== CSE472s Quoridor Experiment Summary ===",
+        f"Config: games={args.games}, medium_depth={args.medium_depth}, hard_time={args.hard_time}s, prune_depth={args.prune_depth}",
+        "",
+        "1. Win Rates (Player A vs Player B, alternating sides):",
+    ]
+    for r in matchup_rows:
+        lines.append(
+            f"   - {r['matchup']}: A={r['a_wins']} ({r['a_win_rate_pct']}%), "
+            f"B={r['b_wins']} ({r['b_win_rate_pct']}%), Draws={r['draws']}, Avg plies={r['avg_plies']}"
+        )
+    lines.extend([
+        "",
+        f"2. Iterative Deepening (Hard AI): avg completed depth = {avg_id_depth} over {len(all_hard_depths)} moves",
+        "",
+        f"3. Pruning @ depth {args.prune_depth} ({args.positions} positions):",
+        f"   - Avg plain Minimax nodes: {pruning_summary['avg_plain_nodes']}",
+        f"   - Avg Alpha-Beta nodes:    {pruning_summary['avg_ab_nodes']}",
+        f"   - Avg savings:             {pruning_summary['avg_saved_pct']}%",
+        "",
+        "4. Weight-Flip Example (Section 3.4):",
+        f"   - Board: {flip['state']}",
+        f"   - walls_w={flip['normal_walls_w']}: pawn {flip['pawn_move']} -> {flip['normal_pawn_score']}, "
+        f"wall {flip['wall_move']} -> {flip['normal_wall_score']} | AI chose {flip['normal_choice']}",
+        f"   - walls_w={flip['hoard_walls_w']}: pawn {flip['pawn_move']} -> {flip['hoard_pawn_score']}, "
+        f"wall {flip['wall_move']} -> {flip['hoard_wall_score']} | AI chose {flip['hoard_choice']}",
+    ])
+    summary_text = "\n".join(lines)
+    with open(summary_path, "w", encoding="utf-8") as f:
+        f.write(summary_text + "\n")
+
+    print("\n" + summary_text)
+    print(f"\nSaved CSVs, summary, and PNG charts to: {RESULTS_DIR}")
+
+
+if __name__ == "__main__":
+    main()
