@@ -26,19 +26,43 @@ from ai import (
     RandomAgent,
     evaluate,
 )
-from core import GameState, get_legal_moves, get_winner, is_game_over
+from core import (
+    GameState,
+    get_legal_moves,
+    get_legal_pawn_moves,
+    get_legal_wall_moves,
+    get_winner,
+    is_game_over,
+)
 
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 
 
+def random_opening(seed: int, plies: int) -> GameState:
+    """Build a reproducible starting position from a few random moves.
+
+    Medium and Hard have no randomness, so without this every game between
+    them would follow almost the same line. Each ply is a pawn move or a wall
+    with equal probability (walls would otherwise dominate the move list).
+    """
+    rng = random.Random(seed)
+    state = GameState()
+    for _ in range(plies):
+        pawns = get_legal_pawn_moves(state)
+        walls = get_legal_wall_moves(state)
+        moves = walls if walls and rng.random() < 0.5 else pawns
+        state.make_move(rng.choice(moves))
+    return state
+
+
 def play_game(
-    agent0, agent1, max_plies: int = 160
+    agent0, agent1, max_plies: int = 160, start: Optional[GameState] = None
 ) -> Tuple[Optional[int], int, List[int], List[int]]:
     """Play one headless game.
 
     Returns (winner_or_None, plies, middlegame_hard_depths, endgame_hard_depths).
     """
-    state = GameState()
+    state = GameState() if start is None else start.clone()
     agents = (agent0, agent1)
     mid_depths: List[int] = []
     end_depths: List[int] = []
@@ -59,7 +83,7 @@ def play_game(
 
 
 def run_matchup(
-    label: str, make_a, make_b, num_games: int, max_plies: int = 160
+    label: str, make_a, make_b, num_games: int, max_plies: int = 160, opening_plies: int = 4
 ) -> Tuple[Dict[str, object], List[int], List[int]]:
     """Run `num_games` alternating sides (half A=P0, half B=P0)."""
     a_wins = 0
@@ -74,9 +98,11 @@ def run_matchup(
         a_is_p0 = (i % 2 == 0)
         ag_a = make_a(i)
         ag_b = make_b(i)
+        # Games 0-1 share an opening, 2-3 the next one, so each side plays both.
+        start = random_opening(1000 + i // 2, opening_plies)
 
         if a_is_p0:
-            winner, plies, md, ed = play_game(ag_a, ag_b, max_plies=max_plies)
+            winner, plies, md, ed = play_game(ag_a, ag_b, max_plies=max_plies, start=start)
             if winner == 0:
                 a_wins += 1
             elif winner == 1:
@@ -84,7 +110,7 @@ def run_matchup(
             else:
                 draws += 1
         else:
-            winner, plies, md, ed = play_game(ag_b, ag_a, max_plies=max_plies)
+            winner, plies, md, ed = play_game(ag_b, ag_a, max_plies=max_plies, start=start)
             if winner == 1:
                 a_wins += 1
             elif winner == 0:
@@ -137,7 +163,7 @@ def sample_positions(count: int = 20, seed: int = 123) -> List[GameState]:
 
 
 def run_pruning_experiment(
-    positions: List[GameState], depth: int = 2
+    positions: List[GameState], depth: int = 3
 ) -> Tuple[List[Dict[str, object]], Dict[str, float]]:
     """Compare exact node counts of plain Minimax vs Alpha-Beta at identical depth."""
     plain = MinimaxAgent(depth=depth, use_alpha_beta=False)
@@ -361,10 +387,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run CSE472s Quoridor AI experiments.")
     parser.add_argument("--games", type=int, default=50, help="Games per matchup (default: 50)")
     parser.add_argument("--positions", type=int, default=20, help="Positions for pruning/TT tests (default: 20)")
-    parser.add_argument("--prune-depth", type=int, default=2, help="Depth for pruning test (default: 2)")
-    parser.add_argument("--tt-depth", type=int, default=3, help="Max depth for TT vs No-TT test (default: 3)")
+    parser.add_argument("--prune-depth", type=int, default=3, help="Depth for pruning test (default: 3)")
+    parser.add_argument("--tt-depth", type=int, default=4, help="Max depth for TT vs No-TT test (default: 4)")
     parser.add_argument("--medium-depth", type=int, default=3, help="Fixed depth for Medium AI (default: 3)")
     parser.add_argument("--hard-time", type=float, default=1.90, help="Time limit (s) for Hard AI (default: 1.90)")
+    parser.add_argument("--opening-plies", type=int, default=4, help="Random moves before each game pair (default: 4)")
     parser.add_argument("--quick", action="store_true", help="Fast smoke test (4 games, 6 positions, 0.25s Hard)")
     args = parser.parse_args()
 
@@ -372,6 +399,8 @@ def main() -> None:
         args.games = 4
         args.positions = 6
         args.medium_depth = 2
+        args.prune_depth = 2
+        args.tt_depth = 3
         args.hard_time = 0.25
 
     os.makedirs(RESULTS_DIR, exist_ok=True)
@@ -393,7 +422,7 @@ def main() -> None:
     all_end_depths: List[int] = []
     for label, make_a, make_b in matchups:
         print(f"\nMatchup: {label} ({args.games} games, alternating sides)")
-        row, md, ed = run_matchup(label, make_a, make_b, num_games=args.games)
+        row, md, ed = run_matchup(label, make_a, make_b, num_games=args.games, opening_plies=args.opening_plies)
         matchup_rows.append(row)
         all_mid_depths.extend(md)
         all_end_depths.extend(ed)
@@ -421,7 +450,7 @@ def main() -> None:
     lines = [
         "=== CSE472s Quoridor Experiment Summary ===",
         f"Config: games={args.games}, medium_depth={args.medium_depth}, hard_time={args.hard_time}s, "
-        f"prune_depth={args.prune_depth}, tt_depth={args.tt_depth}",
+        f"prune_depth={args.prune_depth}, tt_depth={args.tt_depth}, opening_plies={args.opening_plies}",
         "",
         "1. Win Rates (Player A vs Player B, alternating sides):",
     ]

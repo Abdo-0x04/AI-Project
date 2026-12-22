@@ -14,9 +14,7 @@ A complete two-player desktop implementation of **Quoridor** built with Python a
 
 | Human vs Human (Board & Valid Moves) | Wall Placement Preview | Human vs AI (Hard) |
 | --- | --- | --- |
-| `![HvH Screenshot](docs/screenshot_hvh.png)` | `![Wall Preview](docs/screenshot_wall.png)` | `![HvC Hard Screenshot](docs/screenshot_ai.png)` |
-
-*(Replace the paths above with your actual screenshots inside `docs/` or the repo root.)*
+| ![HvH Screenshot](docs/screenshot_hvh.png) | ![Wall Preview](docs/screenshot_wall.png) | ![HvC Hard Screenshot](docs/screenshot_ai.png) |
 
 ---
 
@@ -32,7 +30,7 @@ A complete two-player desktop implementation of **Quoridor** built with Python a
   * AI moves run on a background thread so the window stays responsive during Hard AI's search.
 * **Three Selectable AI Levels:**
   * **Easy:** `Random` (uniformly random legal move) or `Greedy` (shortest A\* path toward the goal).
-  * **Medium:** Fixed-depth **Minimax** (default depth `3`) using our hand-designed evaluation function.
+  * **Medium:** Fixed-depth **Minimax** (default depth `3`) using our hand-designed evaluation function. Alpha-beta is switched on for speed; at the same depth it returns the same move as plain Minimax.
   * **Hard:** Minimax with **Alpha-Beta pruning**, **move ordering**, and **iterative deepening** under a strict `1.90s` safety cap (always returning a legal move inside the `2.0s` limit).
 * **Automated Experiments:** Headless benchmark runner producing CSVs, text summaries, and matplotlib PNG charts for win rates, alpha-beta pruning savings, average iterative-deepening depth, and a weight-flip example.
 
@@ -104,6 +102,8 @@ python experiments/run_benchmarks.py --quick
 python experiments/run_benchmarks.py
 ```
 
+Medium and Hard are deterministic, so each pair of benchmark games starts from a seeded opening of 4 random moves, played once from each side (`--opening-plies` changes this, `0` disables it). The pruning comparison uses depth 3 by default.
+
 Outputs are written to `experiments/results/` (`win_rates.csv`, `pruning.csv`, `win_rates.png`, `pruning.png`, `summary.txt`).
 
 ---
@@ -123,16 +123,16 @@ Outputs are written to `experiments/results/` (`win_rates.csv`, `pruning.csv`, `
 
 ## Evaluation Function
 
-$$
-H(s) = w_d (d_{\text{opp}} - d_{\text{me}}) + w_w (w_{\text{me}} - w_{\text{opp}}) + w_m (m_{\text{me}} - m_{\text{opp}}) + w_t (\text{win} - \text{loss})
-$$
-
-| Weight | Default | Meaning |
+| Weight | Default | Feature (yours minus opponent's, unless noted) |
 | --- | --- | --- |
-| `path` ($w_d$) | `10.0` | A\* shortest-path advantage (primary racing objective) |
-| `walls` ($w_w$) | `2.0` | Remaining wall advantage (prevents wasting walls early) |
-| `mobility` ($w_m$) | `0.5` | Legal pawn move count (tie-breaker favoring open space) |
-| `terminal` ($w_t$) | `10000.0` | Guarantees taking forced wins and avoiding losses (adjusted by `ply`) |
+| `path` | `10.0` | Opponent's A\* shortest-path length minus yours |
+| `walls` | `5.5` | Walls remaining |
+| `tempo` | `3.0` | Bonus if it is your turn, penalty if not |
+| `center` | `0.25` | Closeness to the central column |
+| `mobility` | `0.2` | Number of legal pawn moves |
+| `terminal` | `10000.0` | Win or loss, adjusted by `ply` to prefer faster wins |
+
+The score is the weighted sum of these features.
 
 ---
 

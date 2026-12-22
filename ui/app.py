@@ -77,12 +77,13 @@ class QuoridorGUI:
         self.status_var = tk.StringVar(value="Blue (P0) turn — click a highlighted square or place a wall.")
         self.ai_stats_var = tk.StringVar(value="AI stats: —")
 
-        # Keep one reusable agent instance per difficulty label
+        # A new agent is built for every AI turn, so a cancelled search that is
+        # still running never shares counters or timers with the next one.
         self.agents = {
-            "Easy (Random)": RandomAgent(),
-            "Easy (Greedy)": GreedyAgent(),
-            "Medium": MinimaxAgent(depth=3, use_alpha_beta=True),
-            "Hard": AlphaBetaIDAgent(time_limit=1.90),
+            "Easy (Random)": lambda: RandomAgent(),
+            "Easy (Greedy)": lambda: GreedyAgent(),
+            "Medium": lambda: MinimaxAgent(depth=3, use_alpha_beta=True),
+            "Hard": lambda: AlphaBetaIDAgent(time_limit=1.90),
         }
 
         self._build_layout()
@@ -422,6 +423,9 @@ class QuoridorGUI:
         self._refresh_all()
 
     def _on_mode_change(self) -> None:
+        # Cancel any search started under the previous mode
+        self.generation_id += 1
+        self.ai_thinking = False
         self._refresh_all()
         self._maybe_trigger_ai()
 
@@ -507,7 +511,7 @@ class QuoridorGUI:
         self.ai_thinking = True
         gen_id = self.generation_id
         diff_label = self.difficulty.get()
-        agent = self.agents[diff_label]
+        agent = self.agents[diff_label]()
         state_copy = self.state.clone()
 
         self.status_var.set(f"Red (AI — {diff_label}) is thinking...")
