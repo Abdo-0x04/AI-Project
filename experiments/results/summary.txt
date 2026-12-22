@@ -1,0 +1,30 @@
+=== CSE472s Quoridor Experiment Summary ===
+Config: games=50, medium_depth=3, hard_time=1.9s, prune_depth=2, tt_depth=3
+
+1. Win Rates (Player A vs Player B, alternating sides):
+   - Random vs Medium: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=21.0
+   - Random vs Hard: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=25.5
+   - Greedy vs Medium: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=15.1
+   - Greedy vs Hard: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=19.5
+   - Medium vs Hard: A=25 (50.0%), B=25 (50.0%), Draws=0, Avg plies=78.8
+
+2. Iterative Deepening (Hard AI completed depth):
+   - Overall:    8.11 (3121 moves)
+   - Middlegame: 6.75 (2460 moves, walls remaining > 0)
+   - Endgame:    13.17 (661 moves, both players at 0 walls)
+
+3. Pruning @ depth 2 (20 positions):
+   - Avg plain Minimax nodes: 762.5
+   - Avg Alpha-Beta nodes:    92.2
+   - Avg savings:             87.9%
+
+4. Bonus — Transposition Table vs No-TT up to depth 3 (20 positions):
+   - Avg No-TT nodes:         1059.1
+   - Avg With-TT nodes:       1019.8
+   - Avg TT hits per move:    0.0
+   - Avg savings:             3.7%
+
+5. Weight-Flip Example (Section 3.4):
+   - Board: P0=(4,0), P1=(5,4), wall H@(4,2), Turn=P0, Walls=[10,10]
+   - walls_w=2.0: pawn ('M', 5, 0) -> 15.8, wall ('W', 'H', 4, 4) -> 24.0 | AI chose ('W', 'H', 4, 4)
+   - walls_w=15.0: pawn ('M', 5, 0) -> 15.8, wall ('W', 'H', 4, 4) -> 11.0 | AI chose ('M', 5, 0)
