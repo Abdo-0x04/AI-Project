@@ -1,28 +1,28 @@
 === CSE472s Quoridor Experiment Summary ===
-Config: games=50, medium_depth=3, hard_time=1.9s, prune_depth=2, tt_depth=3
+Config: games=50, medium_depth=3, hard_time=1.9s, prune_depth=3, tt_depth=4, opening_plies=4
 
 1. Win Rates (Player A vs Player B, alternating sides):
-   - Random vs Medium: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=21.0
-   - Random vs Hard: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=25.5
-   - Greedy vs Medium: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=15.1
-   - Greedy vs Hard: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=19.5
-   - Medium vs Hard: A=25 (50.0%), B=25 (50.0%), Draws=0, Avg plies=78.8
+   - Random vs Medium: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=30.2
+   - Random vs Hard: A=0 (0.0%), B=50 (100.0%), Draws=0, Avg plies=29.5
+   - Greedy vs Medium: A=2 (4.0%), B=48 (96.0%), Draws=0, Avg plies=28.6
+   - Greedy vs Hard: A=1 (2.0%), B=49 (98.0%), Draws=0, Avg plies=29.8
+   - Medium vs Hard: A=24 (48.0%), B=26 (52.0%), Draws=0, Avg plies=72.5
 
 2. Iterative Deepening (Hard AI completed depth):
-   - Overall:    8.11 (3121 moves)
-   - Middlegame: 6.75 (2460 moves, walls remaining > 0)
-   - Endgame:    13.17 (661 moves, both players at 0 walls)
+   - Overall:    4.64 (3020 moves)
+   - Middlegame: 4.06 (2707 moves, walls remaining > 0)
+   - Endgame:    9.64 (313 moves, both players at 0 walls)
 
-3. Pruning @ depth 2 (20 positions):
-   - Avg plain Minimax nodes: 762.5
-   - Avg Alpha-Beta nodes:    92.2
-   - Avg savings:             87.9%
+3. Pruning @ depth 3 (20 positions):
+   - Avg plain Minimax nodes: 20074.5
+   - Avg Alpha-Beta nodes:    967.4
+   - Avg savings:             95.2%
 
-4. Bonus — Transposition Table vs No-TT up to depth 3 (20 positions):
-   - Avg No-TT nodes:         1059.1
-   - Avg With-TT nodes:       1019.8
-   - Avg TT hits per move:    0.0
-   - Avg savings:             3.7%
+4. Bonus — Transposition Table vs No-TT up to depth 4 (20 positions):
+   - Avg No-TT nodes:         4138.0
+   - Avg With-TT nodes:       3746.9
+   - Avg TT hits per move:    130.2
+   - Avg savings:             9.5%
 
 5. Weight-Flip Example (Section 3.4):
    - Board: P0=(4,0), P1=(5,4), wall H@(4,2), Turn=P0, Walls=[10,10]

@@ -1,6 +1,6 @@
 ﻿matchup,games,a_wins,b_wins,draws,a_win_rate_pct,b_win_rate_pct,avg_plies,elapsed_s
-Random vs Medium,50,0,50,0,0.0,100.0,21.0,69.4
-Random vs Hard,50,0,50,0,0.0,100.0,25.5,1007.0
-Greedy vs Medium,50,0,50,0,0.0,100.0,15.1,38.8
-Greedy vs Hard,50,0,50,0,0.0,100.0,19.5,857.1
-Medium vs Hard,50,25,25,0,50.0,50.0,78.8,2760.1
+Random vs Medium,50,0,50,0,0.0,100.0,30.2,370.4
+Random vs Hard,50,0,50,0,0.0,100.0,29.5,1030.1
+Greedy vs Medium,50,2,48,0,4.0,96.0,28.6,332.1
+Greedy vs Hard,50,1,49,0,2.0,98.0,29.8,1163.7
+Medium vs Hard,50,24,26,0,48.0,52.0,72.5,3515.3
