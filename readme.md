@@ -6,7 +6,7 @@ A complete two-player desktop implementation of **Quoridor** built with Python a
 
 ## Demo Video
 
-* **Watch here (3–5 min):** `[Add YouTube or Google Drive Demo Video Link Here]`
+* **Watch here (3–5 min):** `https://drive.google.com/file/d/1a_l_hlnvasdkzCSQiftJS0Ae_GlYHfDt/view`
 
 ---
 
@@ -70,7 +70,7 @@ A complete two-player desktop implementation of **Quoridor** built with Python a
 * **Dependencies:** No extra packages are required to play the game or run tests. Only `matplotlib` is needed to export experiment charts:
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/Abdo-0x04/AI-Project.git
 cd <your-repo-folder>
 pip install matplotlib   # Optional: only needed for experiments/run_benchmarks.py
 ```
